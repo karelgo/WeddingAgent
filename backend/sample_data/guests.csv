@@ -1,0 +1,9 @@
+name,email,rsvp,dietary,plus_one,table
+Maya Okafor,maya.okafor@example.com,yes,vegetarian,Tom Okafor,1
+Daniel Reyes,dani.reyes@example.com,yes,,,2
+Priya Nair,priya.nair@example.com,no,vegan,,
+Lukas Berg,lukas.berg@example.com,pending,gluten-free,yes,3
+Aunt Carol,carol@example.com,yes,no nuts (severe allergy),Uncle Pete,1
+Sofia Marchetti,sofia.m@example.com,yes,pescatarian,,2
+Grandpa Joe,,yes,soft foods only,,1
+Nadia Hassan,nadia.h@example.com,pending,halal,yes,3

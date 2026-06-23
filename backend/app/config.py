@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://wedding:wedding@localhost:5432/wedding"
     embed_dim: int = 768
 
+    # Pluggable backends. Defaults are offline-safe (no external services), so
+    # tests and local dev work with no infra. Docker overrides to the real ones.
+    #   embedder_backend:     "hashing" (deterministic, offline) | "litellm" (local route)
+    #   vector_store_backend: "memory" | "pgvector"
+    embedder_backend: str = "hashing"
+    vector_store_backend: str = "memory"
+
     # Behaviour.
     request_timeout: float = 60.0
 
