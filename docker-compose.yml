@@ -1,0 +1,133 @@
+# Wedding Concierge — local, EU-data-resident stack.
+#
+#   one command:  docker compose up --build
+#
+# PII-bearing inference is routed ONLY to the DGX Spark endpoint (external,
+# referenced via DGX_SPARK_BASE_URL). The cloud-creative route is NON-PII only;
+# the application-layer guard (backend/app/llm/gateway.py) is the enforcement
+# point — LiteLLM is the transport, not the policy.
+
+name: wedding-concierge
+
+services:
+  # ---------------------------------------------------------------------------
+  # Postgres + pgvector. Also hosts the `langfuse` database (created by init.sql).
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wedding}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wedding}
+      POSTGRES_DB: ${POSTGRES_DB:-wedding}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wedding} -d ${POSTGRES_DB:-wedding}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # ---------------------------------------------------------------------------
+  # Langfuse v2 (self-hosted prod tracing). v2 needs only Postgres, which keeps
+  # the stack one-command. Keys are provisioned headlessly via LANGFUSE_INIT_*.
+  # For the heavier v3 stack (ClickHouse/Redis/MinIO/worker) see README.
+  # ---------------------------------------------------------------------------
+  langfuse:
+    image: langfuse/langfuse:2
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wedding}:${POSTGRES_PASSWORD:-wedding}@postgres:5432/langfuse
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-changeme-nextauth-secret}
+      SALT: ${LANGFUSE_SALT:-changeme-salt}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-wedding-org}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-wedding-project}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@example.com}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-Admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-changeme-password}
+    ports:
+      - "${LANGFUSE_PORT:-3000}:3000"
+
+  # ---------------------------------------------------------------------------
+  # LiteLLM proxy — routing + cost + Langfuse callbacks. Config is mounted RO.
+  # ---------------------------------------------------------------------------
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    restart: unless-stopped
+    depends_on:
+      - langfuse
+    environment:
+      DGX_SPARK_BASE_URL: ${DGX_SPARK_BASE_URL:-http://host.docker.internal:8000/v1}
+      DGX_SPARK_API_KEY: ${DGX_SPARK_API_KEY:-sk-local-dummy}
+      DGX_SPARK_MODEL: ${DGX_SPARK_MODEL:-local-model}
+      DGX_SPARK_EMBED_MODEL: ${DGX_SPARK_EMBED_MODEL:-local-embed}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_CREATIVE_MODEL: ${ANTHROPIC_CREATIVE_MODEL:-claude-sonnet-4-6}
+      OPENAI_CREATIVE_MODEL: ${OPENAI_CREATIVE_MODEL:-gpt-4o-mini}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-master-changeme}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_HOST: http://langfuse:3000
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ---------------------------------------------------------------------------
+  # FastAPI backend (LangGraph supervisor + modules).
+  # ---------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wedding}:${POSTGRES_PASSWORD:-wedding}@postgres:5432/${POSTGRES_DB:-wedding}
+      LITELLM_BASE_URL: http://litellm:4000
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-master-changeme}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-0000000000000000000000000000000000000000}
+      LANGFUSE_HOST: http://langfuse:3000
+      DGX_SPARK_MODEL: ${DGX_SPARK_MODEL:-local-model}
+      DGX_SPARK_EMBED_MODEL: ${DGX_SPARK_EMBED_MODEL:-local-embed}
+      EMBED_DIM: ${EMBED_DIM:-768}
+      LANGCHAIN_TRACING_V2: "false"   # LangSmith is eval-only; never prod PII traces
+      ENVIRONMENT: ${ENVIRONMENT:-docker}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+
+  # ---------------------------------------------------------------------------
+  # Next.js 15 frontend. Host port 3001 to avoid clashing with Langfuse (3000).
+  # ---------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+    ports:
+      - "${FRONTEND_PORT:-3001}:3000"
+
+volumes:
+  postgres-data:
