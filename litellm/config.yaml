@@ -1,0 +1,49 @@
+# LiteLLM proxy — routing + cost tracking + Langfuse callbacks.
+#
+# IMPORTANT: this proxy is the TRANSPORT, not the policy. The PII enforcement
+# point is the application-layer guard (backend/app/llm/gateway.py). By the time
+# a request reaches `cloud-creative` here, the guard has already proven it is
+# NON-PII. `cloud-creative` must NEVER receive PII. See litellm/README.md.
+#
+# Env references use LiteLLM's own `os.environ/VAR` syntax (NOT docker `${VAR}`).
+# Model ids carry their provider prefix in the env value (e.g. `openai/...`,
+# `anthropic/...`) because os.environ substitution replaces a whole field.
+
+model_list:
+  # --- LOCAL, PII-SAFE: chat/completions on the DGX Spark endpoint -----------
+  - model_name: local-pii
+    litellm_params:
+      model: os.environ/DGX_SPARK_MODEL          # e.g. openai/Qwen2.5-14B-Instruct
+      api_base: os.environ/DGX_SPARK_BASE_URL    # e.g. http://dgx-spark:8000/v1
+      api_key: os.environ/DGX_SPARK_API_KEY      # dummy if the endpoint is open locally
+
+  # --- LOCAL, PII-SAFE: embeddings on the DGX Spark endpoint -----------------
+  - model_name: local-embeddings
+    litellm_params:
+      model: os.environ/DGX_SPARK_EMBED_MODEL    # e.g. openai/bge-large-en-v1.5
+      api_base: os.environ/DGX_SPARK_BASE_URL
+      api_key: os.environ/DGX_SPARK_API_KEY
+
+  # --- CLOUD, NON-PII CREATIVE ONLY: primary (Anthropic) --------------------
+  - model_name: cloud-creative
+    litellm_params:
+      model: os.environ/ANTHROPIC_CREATIVE_MODEL # e.g. anthropic/claude-sonnet-4-6
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # --- CLOUD, NON-PII CREATIVE ONLY: fallback (OpenAI) ----------------------
+  # Reached only via the `fallbacks` rule below, never requested directly by the
+  # app (the guard's allow-list does not include this route name).
+  - model_name: cloud-creative-openai
+    litellm_params:
+      model: os.environ/OPENAI_CREATIVE_MODEL    # e.g. openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+litellm_settings:
+  success_callback: ["langfuse"]
+  failure_callback: ["langfuse"]
+  drop_params: true                              # tolerate params a local model lacks
+  # Anthropic -> OpenAI fallback for the NON-PII creative route.
+  fallbacks: [{"cloud-creative": ["cloud-creative-openai"]}]
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
