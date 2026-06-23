@@ -6,10 +6,11 @@ concierge has data to answer over out of the box.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 from app.ingest import loaders
-from app.ingest.loaders import IngestDoc, SourceType
+from app.ingest.loaders import BudgetItem, Guest, IngestDoc, SourceType
 
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "sample_data"
 
@@ -43,3 +44,17 @@ def sample_documents(data_dir: str | Path | None = None) -> list[IngestDoc]:
         docs += loaders.load_captions(captions)
 
     return docs
+
+
+@lru_cache
+def sample_guests() -> list[Guest]:
+    """Structured guest list for the guest/seating tools (replace with DB/upload)."""
+    path = DEFAULT_DATA_DIR / "guests.csv"
+    return loaders.load_guests(path)[0] if path.exists() else []
+
+
+@lru_cache
+def sample_budget() -> list[BudgetItem]:
+    """Structured budget for the budget agent (replace with DB/upload)."""
+    path = DEFAULT_DATA_DIR / "budget.csv"
+    return loaders.load_budget(path)[0] if path.exists() else []

@@ -48,6 +48,9 @@ class Settings(BaseSettings):
     # Behaviour.
     request_timeout: float = 60.0
 
+    # The wedding (drives countdowns / deadlines). ISO date.
+    event_date: str = "2026-08-22"
+
 
 @lru_cache
 def get_settings() -> Settings:

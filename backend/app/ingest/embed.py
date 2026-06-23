@@ -16,6 +16,7 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Iterable, Protocol, runtime_checkable
 
 from app.config import get_settings
@@ -295,6 +296,18 @@ def get_vector_store() -> VectorStore:
     if s.vector_store_backend == "pgvector":
         return PgVectorStore(s.database_url, s.embed_dim)
     return InMemoryVectorStore()
+
+
+@lru_cache
+def get_shared_store() -> VectorStore:
+    """Process-wide store singleton so an in-memory store keeps seeded data
+    across requests. (pgvector is stateless, so the singleton is harmless.)"""
+    return get_vector_store()
+
+
+@lru_cache
+def get_shared_embedder() -> Embedder:
+    return get_embedder()
 
 
 # ---------------------------------------------------------------------------
