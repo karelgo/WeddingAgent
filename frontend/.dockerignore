@@ -1,0 +1,8 @@
+node_modules/
+.next/
+out/
+.git/
+npm-debug.log*
+pnpm-debug.log*
+.env
+.env.*
