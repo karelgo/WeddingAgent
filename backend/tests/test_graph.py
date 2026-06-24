@@ -27,8 +27,8 @@ def _seed_and_mock(monkeypatch):
     gateway._authorized_route.set(None)
     # Echo the route so we can confirm the model path (not the fallback) ran.
     monkeypatch.setattr(gateway, "_litellm_completion", lambda **kw: "ANSWER via " + kw["route"])
-    # No Langfuse handler in tests.
-    monkeypatch.setattr(supervisor, "get_langfuse_handler", lambda **k: None)
+    # No Langfuse in tests: stub the per-turn trace (returns id, no handler).
+    monkeypatch.setattr(supervisor, "start_trace", lambda **k: ("test-trace", None))
     yield
 
 

@@ -66,6 +66,46 @@ def get_langfuse_handler(**kwargs: Any):
         return None
 
 
+def start_trace(
+    *,
+    name: str,
+    session_id: str | None = None,
+    user_id: str | None = None,
+    input: Any = None,
+    tags: Iterable[str] | None = None,
+):
+    """Open one Langfuse trace for a whole turn and return (trace_id, handler).
+
+    The returned LangChain handler is bound to that trace, so graph-node spans and
+    (via the same trace_id threaded into LiteLLM metadata) the LLM generations all
+    nest under a single trace tree. Falls back to (uuid, None) if Langfuse is off.
+    """
+    import uuid
+
+    client = get_langfuse_client()
+    if client is None:
+        return str(uuid.uuid4()), None
+    try:
+        trace = client.trace(
+            name=name, session_id=session_id, user_id=user_id, input=input,
+            tags=list(tags) if tags else None,
+        )
+        return trace.id, trace.get_langchain_handler()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not start Langfuse trace", exc_info=True)
+        return str(uuid.uuid4()), None
+
+
+def flush() -> None:
+    """Flush pending Langfuse events (call at the end of a turn)."""
+    client = get_langfuse_client()
+    if client is not None:
+        try:
+            client.flush()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def litellm_metadata(
     *,
     trace_id: str | None = None,
@@ -79,6 +119,8 @@ def litellm_metadata(
     md: dict[str, Any] = {}
     if trace_id:
         md["trace_id"] = trace_id
+        # Attach to the turn's existing trace rather than creating a new one.
+        md["existing_trace_id"] = trace_id
     if name:
         md["generation_name"] = name
     if session_id:

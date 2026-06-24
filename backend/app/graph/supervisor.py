@@ -7,7 +7,6 @@ messages (the API loop), keeping each turn a clean supervise -> specialist pass.
 from __future__ import annotations
 
 import logging
-import uuid
 from functools import lru_cache
 
 from app.graph.agents.budget import budget_node
@@ -17,7 +16,8 @@ from app.graph.agents.surprise import surprise_node
 from app.graph.state import GraphState
 from app.llm import gateway
 from app.llm.tags import LOCAL_PII_ROUTE, PIITag
-from app.observability.langfuse_cb import get_langfuse_handler
+from app.observability.langfuse_cb import flush as _langfuse_flush
+from app.observability.langfuse_cb import start_trace
 
 logger = logging.getLogger("wedding.supervisor")
 
@@ -123,8 +123,18 @@ def run_turn(
     session_id: str | None = None,
     trace_id: str | None = None,
 ) -> GraphState:
-    """Run one concierge turn through the compiled graph (Langfuse-traced)."""
-    trace_id = trace_id or str(uuid.uuid4())
+    """Run one concierge turn through the compiled graph as ONE Langfuse trace.
+
+    A single trace is opened for the turn; its LangChain handler captures the
+    graph-node spans and the same trace_id is threaded (via litellm_metadata in
+    each agent) into the LLM generations, so the whole turn is one trace tree:
+    supervise -> agent -> tool -> LLM.
+    """
+    handler = None
+    if trace_id is None:
+        trace_id, handler = start_trace(
+            name="concierge-turn", session_id=session_id, input=user_input, tags=["concierge"]
+        )
     state: GraphState = {
         "user_input": user_input,
         "messages": messages or [],
@@ -132,8 +142,9 @@ def run_turn(
         "trace_id": trace_id,
     }
     config: dict = {}
-    handler = get_langfuse_handler()  # attach so the whole turn is one trace tree
     if handler is not None:
         config["callbacks"] = [handler]
-        config["metadata"] = {"langfuse_session_id": session_id, "trace_id": trace_id}
-    return get_graph().invoke(state, config=config or None)
+    try:
+        return get_graph().invoke(state, config=config or None)
+    finally:
+        _langfuse_flush()
