@@ -1,17 +1,12 @@
 /** @type {import('next').NextConfig} */
 
-// The Next server proxies /api/* to the backend (server-side). The browser — and
-// your phone — only ever talk to the frontend origin, so there's a single thing
-// to expose through a tunnel, and no CORS. Set BACKEND_INTERNAL_URL to the
-// backend reachable from the Next server (inside Docker: http://backend:8000).
-const backend = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
-
+// /api/* is proxied to the backend at RUNTIME by app/api/[...path]/route.ts
+// (reads BACKEND_INTERNAL_URL per request), so the browser/phone only ever talk
+// to the frontend origin. We avoid next.config rewrites because their
+// destination is baked at build time and would ignore the runtime env.
 const nextConfig = {
   reactStrictMode: true,
   output: "standalone",
-  async rewrites() {
-    return [{ source: "/api/:path*", destination: `${backend}/:path*` }];
-  },
 };
 
 export default nextConfig;
