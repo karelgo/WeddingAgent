@@ -1,0 +1,6 @@
+# HTTPS reverse proxy for remote access (opt-in `tls` profile).
+# Caddy terminates TLS (auto Let's Encrypt) and forwards to the frontend, which
+# in turn proxies /api/* to the backend. Only the frontend is ever exposed.
+{$DOMAIN} {
+	reverse_proxy frontend:3000
+}

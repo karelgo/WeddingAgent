@@ -134,9 +134,34 @@ services:
       backend:
         condition: service_healthy
     environment:
-      NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://localhost:8000}
+      # The Next server proxies /api/* to the backend, so the browser/phone only
+      # ever talk to the frontend origin (single thing to expose, no CORS).
+      BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8000}
     ports:
       - "${FRONTEND_PORT:-3001}:3000"
 
+  # Optional HTTPS reverse proxy for remote access with your OWN domain. Caddy
+  # auto-provisions a Let's Encrypt cert. Opt-in:
+  #   DOMAIN=wedding.example.com docker compose --profile tls up -d
+  # (For a no-domain private option, prefer Tailscale — see the README.)
+  caddy:
+    image: caddy:2
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_started
+    environment:
+      DOMAIN: ${DOMAIN:-wedding.local}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   postgres-data:
+  caddy-data:
+  caddy-config:

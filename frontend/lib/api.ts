@@ -1,5 +1,8 @@
 // Typed client for the Wedding Concierge backend.
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
+// Default is the same-origin "/api" proxy (see next.config.mjs rewrites), so the
+// browser/phone only ever talk to the frontend origin. Override with an absolute
+// URL only if you intentionally call the backend cross-origin.
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "/api";
 
 export type ChatResponse = {
   result: string;

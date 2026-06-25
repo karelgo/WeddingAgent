@@ -136,6 +136,42 @@ docker compose exec backend uv run python scripts/seed.py --query "when is the f
 
 ---
 
+## Open it on your iPhone (installable PWA)
+
+The frontend is an installable Progressive Web App. The browser/phone only ever
+talks to the **frontend** origin, which proxies `/api/*` to the backend
+internally — so there's a single origin to expose, no CORS, and PII still only
+flows between your own machines.
+
+**Install (once):** open the app URL in Safari → **Share → Add to Home Screen**.
+It gets the heart icon and launches fullscreen, like a native app.
+
+**Reach it from anywhere — pick one:**
+
+- **Tailscale (recommended — private, no domain, automatic HTTPS).** Install
+  Tailscale on the host and your iPhone (same tailnet), then expose *only* the
+  frontend over HTTPS:
+  ```bash
+  tailscale serve --bg 3001     # → https://<host>.<tailnet>.ts.net  (proxies :3001)
+  ```
+  Open that HTTPS URL on the iPhone and Add to Home Screen. Traffic stays inside
+  your private tailnet; nothing is published to the internet.
+
+- **Your own domain + automatic TLS (Caddy).** Point an A record at the host,
+  open ports 80/443, then:
+  ```bash
+  DOMAIN=wedding.example.com docker compose --profile tls up -d
+  ```
+  Caddy fetches a Let's Encrypt cert and serves `https://wedding.example.com`.
+
+- **Same WiFi only (no HTTPS).** `http://<computer-ip>:3001`
+  (`ipconfig getifaddr en0` on macOS). Add-to-Home-Screen still works; but the
+  offline service worker needs HTTPS, so prefer a tunnel.
+
+> The service worker **never caches `/api`** responses, so PII is never persisted
+> on the device. iOS needs HTTPS for the service worker — Tailscale/Caddy provide
+> it automatically.
+
 ## Develop & test (local, no Docker)
 
 ```bash

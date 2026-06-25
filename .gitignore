@@ -35,8 +35,9 @@ data/
 postgres-data/
 langfuse-data/
 
-# ---- OS / editor ----
+# ---- OS / editor / local agent config ----
 .DS_Store
 .idea/
 .vscode/
 *.swp
+.claude/

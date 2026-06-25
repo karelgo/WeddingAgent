@@ -81,7 +81,7 @@ export default function VowsPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="e.g. the proposal, our first trip, an inside joke…"
-              className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm outline-none focus:border-rose-400"
+              className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-base outline-none focus:border-rose-400"
             />
             <button
               onClick={findMoments}
