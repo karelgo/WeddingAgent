@@ -1,4 +1,4 @@
-"""Shared LangGraph state."""
+"""Shared LangGraph state for the vow copilot."""
 
 from __future__ import annotations
 
@@ -10,14 +10,15 @@ class GraphState(TypedDict, total=False):
     messages: list[dict[str, str]]
     # The current user turn.
     user_input: str
-    # Supervisor classification: logistics | budget | guest | surprise.
+    # Supervisor classification (remember | draft | refine | critique |
+    # structure | deliver | inspire | balance | interview).
     intent: str
     # Retrieval results surfaced to the user (source + snippet + score).
     retrieved_docs: list[dict[str, Any]]
     # True iff any retrieved/used context is PII -> forces the local route.
     pii_in_context: bool
-    # Free-form working notes the agent computed (tool outputs, etc.).
-    agent_scratchpad: str
+    # Next actions the UI can offer (e.g. open the Write screen, run de-cliché).
+    suggestions: list[dict[str, str]]
     # The final answer for this turn.
     result: str
     # Which LiteLLM route actually handled the phrasing (observability/tests).

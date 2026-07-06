@@ -1,7 +1,7 @@
 """Ingestion tests — fully offline (HashingEmbedder + InMemoryVectorStore).
 
-Covers: structured loaders, chunking, and the critical invariant that the PII
-flag propagates from document -> chunk -> retrieval (`pii_in_context`).
+Covers the memory loaders vows are built from, chunking, and the critical
+invariant that the PII flag propagates document -> chunk -> retrieval.
 """
 
 from __future__ import annotations
@@ -12,24 +12,25 @@ from app.ingest.sample import DEFAULT_DATA_DIR, sample_documents
 
 
 # --- Loaders ----------------------------------------------------------------
-def test_guest_loader_parses_fields_and_flags_pii():
-    guests, docs = loaders.load_guests(DEFAULT_DATA_DIR / "guests.csv")
-    assert len(guests) == 8
-    maya = next(g for g in guests if g.name == "Maya Okafor")
-    assert maya.rsvp == "yes"
-    assert maya.dietary == "vegetarian"
-    assert maya.table == "1"
-    assert maya.plus_one == "Tom Okafor"
-    assert all(d.source_type == SourceType.GUEST and d.is_pii for d in docs)
+def test_milestones_split_by_heading():
+    docs = loaders.load_milestones(DEFAULT_DATA_DIR / "milestones.md")
+    titles = {d.metadata["title"] for d in docs}
+    assert {"How we met", "The proposal", "Inside jokes"} <= titles
+    assert all(d.source_type == SourceType.MILESTONE and d.is_pii for d in docs)
 
 
-def test_budget_loader_parses_numbers():
-    items, docs = loaders.load_budget(DEFAULT_DATA_DIR / "budget.csv")
-    venue = next(i for i in items if i.item == "Sunset Terrace hire")
-    assert venue.estimated == 8000.0 and venue.actual == 8200.0 and venue.paid is True
-    band = next(i for i in items if "band" in i.item.lower())
-    assert band.paid is False
-    assert all(d.is_pii for d in docs)
+def test_memory_notes_split_into_individual_memories():
+    docs = loaders.load_memory_notes(DEFAULT_DATA_DIR / "memory_notes.md")
+    assert len(docs) >= 8  # one per bullet, not one big blob
+    assert all(d.source_type == SourceType.MEMORY and d.is_pii for d in docs)
+    assert any("lentil soup" in d.text.lower() for d in docs)
+
+
+def test_captions_loader():
+    docs = loaders.load_captions(DEFAULT_DATA_DIR / "captions.csv")
+    assert len(docs) == 5
+    assert any("thermos" in d.text.lower() for d in docs)
+    assert all(d.source_type == SourceType.CAPTION for d in docs)
 
 
 def test_whatsapp_loader_strips_noise_and_keeps_messages():
@@ -40,18 +41,21 @@ def test_whatsapp_loader_strips_noise_and_keeps_messages():
     assert doc.source_type == SourceType.CHAT and doc.is_pii
 
 
-def test_milestones_split_by_heading():
-    docs = loaders.load_milestones(DEFAULT_DATA_DIR / "milestones.md")
-    titles = {d.metadata["title"] for d in docs}
-    assert {"How we met", "The proposal", "Inside jokes"} <= titles
-    assert all(d.source_type == SourceType.MILESTONE and d.is_pii for d in docs)
+def test_love_letter_loads_as_letter():
+    doc = loaders.load_text(DEFAULT_DATA_DIR / "love_letter.txt", source_type=SourceType.LETTER)
+    assert doc.source_type == SourceType.LETTER and doc.is_pii
+    assert "all in" in doc.text.lower()
 
 
-def test_captions_loader():
-    docs = loaders.load_captions(DEFAULT_DATA_DIR / "captions.csv")
-    assert len(docs) == 5
-    assert any("thermos" in d.text.lower() for d in docs)
-    assert all(d.source_type == SourceType.CAPTION for d in docs)
+def test_sample_documents_are_all_memory_sources_and_pii():
+    docs = sample_documents()
+    assert docs
+    memory_types = {
+        SourceType.MILESTONE.value, SourceType.MEMORY.value, SourceType.CAPTION.value,
+        SourceType.CHAT.value, SourceType.LETTER.value,
+    }
+    assert all(d.source_type.value in memory_types for d in docs)
+    assert all(d.is_pii for d in docs)
 
 
 # --- Chunking + PII propagation --------------------------------------------
@@ -87,6 +91,7 @@ def test_ingest_and_retrieve_is_grounded_and_pii_aware():
     embedder = embed.HashingEmbedder(dim=256)
     n = embed.ingest(sample_documents(), embedder=embedder, store=store)
     assert n > 0
+    assert store.size() == n
 
     res = embed.retrieve(
         "where did the proposal happen lighthouse thermos note",
@@ -97,7 +102,7 @@ def test_ingest_and_retrieve_is_grounded_and_pii_aware():
     assert res.chunks
     joined = " ".join(c.text.lower() for c in res.chunks)
     assert any(w in joined for w in ("lighthouse", "thermos", "proposal", "note"))
-    assert res.pii_in_context is True  # milestones/captions are PII
+    assert res.pii_in_context is True  # memories are PII
 
 
 def test_pii_in_context_false_when_only_non_pii_retrieved():
@@ -106,7 +111,7 @@ def test_pii_in_context_false_when_only_non_pii_retrieved():
     pii = IngestDoc(
         text="a secret rainy hike near the lighthouse",
         source="m",
-        source_type=SourceType.MILESTONE,
+        source_type=SourceType.MEMORY,
         is_pii=True,
     )
     public = IngestDoc(

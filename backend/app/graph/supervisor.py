@@ -1,7 +1,8 @@
-"""The supervisor: classify intent, route to a specialist, return the turn.
+"""The vow copilot supervisor: classify intent, route to a specialist node.
 
-Multi-turn follow-ups are handled by re-invoking the graph with accumulated
-messages (the API loop), keeping each turn a clean supervise -> specialist pass.
+Classification is deterministic keyword scoring (works fully offline); the local
+model is only a tie-breaker when nothing matches. Each turn is one Langfuse trace
+tree: supervise -> specialist -> (tool/LLM).
 """
 
 from __future__ import annotations
@@ -9,41 +10,54 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 
-from app.graph.agents.budget import budget_node
-from app.graph.agents.guest import guest_node
-from app.graph.agents.logistics import logistics_node
-from app.graph.agents.surprise import surprise_node
+from app.graph.agents.nodes import NODES
 from app.graph.state import GraphState
 from app.llm import gateway
 from app.llm.tags import LOCAL_PII_ROUTE, PIITag
 from app.observability.langfuse_cb import flush as _langfuse_flush
 from app.observability.langfuse_cb import start_trace
 
-logger = logging.getLogger("wedding.supervisor")
+logger = logging.getLogger("vows.supervisor")
 
-INTENTS = ("logistics", "budget", "guest", "surprise")
+INTENTS = tuple(NODES.keys())  # remember, draft, refine, critique, structure, deliver, inspire, balance, interview
 
-# Keyword scoring is deterministic (works offline). The LLM is only a tie-breaker
-# when no keywords match. Tie order favours the more specific intents.
-_PRIORITY = ["surprise", "guest", "budget", "logistics"]
+# Tie order favours the more specific / action intents over generic ones.
+_PRIORITY = ["interview", "balance", "deliver", "critique", "refine", "structure", "inspire", "draft", "remember"]
+
 _KEYWORDS: dict[str, list[str]] = {
-    "budget": [
-        "budget", "cost", "spend", "spent", "overspend", "over budget", "payment",
-        "paid", "unpaid", "deposit", "balance", "money", "price", "invoice", "eur",
+    "remember": [
+        "remember", "memory", "memories", "moment", "moments", "how we met", "our story",
+        "proposal", "first date", "recall", "surface", "find", "material", "what should i say about",
     ],
-    "guest": [
-        "guest", "rsvp", "dietary", "diet", "allerg", "vegan", "vegetarian", "seat",
-        "seating", "table", "plus one", "plus-one", "headcount", "attending",
-        "who's coming", "who is coming",
+    "draft": [
+        "draft", "write", "start", "help me write", "compose", "first version", "generate", "blank page",
     ],
-    "surprise": [
-        "vow", "vows", "story of us", "quiz", "reveal", "narrative", "letter",
-        "speech", "surprise", "story",
+    "refine": [
+        "refine", "de-cliche", "decliche", "cliche", "cliché", "humanize", "humanise", "sound like me",
+        "too generic", "edit", "rewrite", "polish", "make it better",
     ],
-    "logistics": [
-        "vendor", "contract", "venue", "timeline", "schedule", "deadline", "due",
-        "photographer", "band", "music", "flowers", "florist", "shuttle", "caterer",
-        "catering", "coordinator", "day-of", "day of", "gap", "run sheet",
+    "critique": [
+        "critique", "feedback", "review", "is this good", "what do you think", "score", "improve",
+        "too long", "too short", "honest opinion",
+    ],
+    "structure": [
+        "structure", "outline", "template", "shape", "format", "order", "sections", "how do i organize",
+    ],
+    "deliver": [
+        "deliver", "read", "read aloud", "say", "practice", "rehearse", "nervous", "teleprompter",
+        "how long", "reading time", "breathe", "pace", "out loud",
+    ],
+    "inspire": [
+        "inspire", "inspiration", "example", "examples", "tradition", "traditional", "quote", "quotes",
+        "religious", "secular", "vow ideas", "ideas", "reading",
+    ],
+    "balance": [
+        "balance", "match", "matching", "partner", "same length", "fair", "coordinate", "compare vows",
+        "in sync", "harmony",
+    ],
+    "interview": [
+        "interview", "questions", "ask me", "prompt me", "don't know where to start",
+        "help me think", "guide me", "where do i start",
     ],
 }
 
@@ -57,13 +71,12 @@ def classify_intent(text: str, *, use_llm: bool = True) -> str:
     scores = _score(text)
     best = max(scores.values()) if scores else 0
     if best > 0:
-        # Highest score; ties broken by specificity priority.
         return min((i for i in INTENTS if scores[i] == best), key=_PRIORITY.index)
     if use_llm:
         llm = _classify_with_llm(text)
         if llm in INTENTS:
             return llm
-    return "logistics"
+    return "remember"  # a good, safe default: surface material to start from
 
 
 def _classify_with_llm(text: str) -> str | None:
@@ -71,11 +84,11 @@ def _classify_with_llm(text: str) -> str | None:
     only). Returns None on any failure so callers fall back deterministically."""
     try:
         resp = gateway.complete(
-            f"Classify this wedding-planning request into exactly one of "
+            f"Classify this wedding-vow request into exactly one of "
             f"{', '.join(INTENTS)}.\n\nRequest: {text}\n\nReply with one word.",
             tag=PIITag.NON_PII,
             route=LOCAL_PII_ROUTE,
-            system="You are an intent router. Reply with exactly one word.",
+            system="You are an intent router for a vow-writing app. Reply with exactly one word.",
             temperature=0.0,
             max_tokens=4,
         )
@@ -86,12 +99,11 @@ def _classify_with_llm(text: str) -> str | None:
 
 
 def supervise_node(state: GraphState) -> GraphState:
-    intent = classify_intent(state.get("user_input", ""))
-    return {"intent": intent}
+    return {"intent": classify_intent(state.get("user_input", ""))}
 
 
 def _route_by_intent(state: GraphState) -> str:
-    return state.get("intent", "logistics")
+    return state.get("intent", "remember")
 
 
 @lru_cache
@@ -100,19 +112,13 @@ def get_graph():
 
     g = StateGraph(GraphState)
     g.add_node("supervise", supervise_node)
-    g.add_node("logistics", logistics_node)
-    g.add_node("budget", budget_node)
-    g.add_node("guest", guest_node)
-    g.add_node("surprise", surprise_node)
+    for name, fn in NODES.items():
+        g.add_node(name, fn)
 
     g.add_edge(START, "supervise")
-    g.add_conditional_edges(
-        "supervise",
-        _route_by_intent,
-        {"logistics": "logistics", "budget": "budget", "guest": "guest", "surprise": "surprise"},
-    )
-    for node in ("logistics", "budget", "guest", "surprise"):
-        g.add_edge(node, END)
+    g.add_conditional_edges("supervise", _route_by_intent, {name: name for name in NODES})
+    for name in NODES:
+        g.add_edge(name, END)
     return g.compile()
 
 
@@ -123,17 +129,11 @@ def run_turn(
     session_id: str | None = None,
     trace_id: str | None = None,
 ) -> GraphState:
-    """Run one concierge turn through the compiled graph as ONE Langfuse trace.
-
-    A single trace is opened for the turn; its LangChain handler captures the
-    graph-node spans and the same trace_id is threaded (via litellm_metadata in
-    each agent) into the LLM generations, so the whole turn is one trace tree:
-    supervise -> agent -> tool -> LLM.
-    """
+    """Run one copilot turn through the compiled graph as ONE Langfuse trace."""
     handler = None
     if trace_id is None:
         trace_id, handler = start_trace(
-            name="concierge-turn", session_id=session_id, input=user_input, tags=["concierge"]
+            name="vow-copilot-turn", session_id=session_id, input=user_input, tags=["copilot"]
         )
     state: GraphState = {
         "user_input": user_input,

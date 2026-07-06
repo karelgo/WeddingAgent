@@ -139,6 +139,7 @@ class VectorStore(Protocol):
     def similarity_search(
         self, query_vec: list[float], k: int = 5, source_types: Iterable[str] | None = None
     ) -> list[tuple[Chunk, float]]: ...
+    def size(self) -> int: ...
 
 
 class InMemoryVectorStore:
@@ -152,6 +153,9 @@ class InMemoryVectorStore:
         vecs = np.asarray([c.embedding for c in chunks], dtype="float32")
         self._vecs = vecs if self._vecs is None else np.vstack([self._vecs, vecs])
         self._chunks.extend(chunks)
+
+    def size(self) -> int:
+        return len(self._chunks)
 
     def similarity_search(self, query_vec, k=5, source_types=None):
         import numpy as np
@@ -193,6 +197,16 @@ class PgVectorStore:
         conn = psycopg.connect(self.dsn)
         register_vector(conn)
         return conn
+
+    def size(self) -> int:
+        try:
+            if not self._ensured:
+                self.ensure_schema()
+            with self._connect() as conn, conn.cursor() as cur:
+                cur.execute(f"SELECT count(*) FROM {self.table}")
+                return int(cur.fetchone()[0])
+        except Exception:  # noqa: BLE001 — best-effort count
+            return 0
 
     def ensure_schema(self) -> None:
         with self._connect() as conn, conn.cursor() as cur:

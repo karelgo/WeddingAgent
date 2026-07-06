@@ -15,9 +15,9 @@ from app.observability.langfuse_cb import litellm_metadata
 
 
 def route_for(pii_in_context: bool) -> tuple[PIITag, str]:
-    """Operational agents always stay local. The tag reflects PII presence; the
-    route is local either way (the cloud route is reserved for the surprise
-    module's de-identified phrasing only)."""
+    """Vow work always stays local. The tag reflects PII presence; the route is
+    local either way (the cloud route is reserved for the inspiration library's
+    generic, de-identified phrasing only — see modules/library.py)."""
     tag = PIITag.PII if pii_in_context else PIITag.NON_PII
     return tag, LOCAL_PII_ROUTE
 

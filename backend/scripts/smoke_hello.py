@@ -1,6 +1,6 @@
-"""Phase 3 smoke test: a traced 'hello' round-trip through the guarded gateway.
+"""Smoke test: a traced 'hello' round-trip through the guarded gateway.
 
-Requires the stack up (`docker compose up`) plus a reachable DGX Spark endpoint
+Requires the stack up (`docker compose up`) plus a reachable local model endpoint
 for the local route. The call appears in Langfuse (http://localhost:3000) under
 the trace name 'smoke-hello'.
 
@@ -35,7 +35,7 @@ def main() -> int:
     # local* routes carry the PII tag (forced local); cloud uses NON_PII.
     tag = PIITag.PII if args.route.startswith("local") else PIITag.NON_PII
     trace_id = str(uuid.uuid4())
-    metadata = litellm_metadata(trace_id=trace_id, name="smoke-hello", tags=["smoke", "phase3"])
+    metadata = litellm_metadata(trace_id=trace_id, name="smoke-hello", tags=["smoke"])
 
     try:
         resp = gateway.complete(

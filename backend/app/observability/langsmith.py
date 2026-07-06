@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 
-logger = logging.getLogger("wedding.langsmith")
+logger = logging.getLogger("vows.langsmith")
 
 
 def langsmith_configured() -> bool:

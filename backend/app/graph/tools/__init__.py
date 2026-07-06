@@ -1,1 +1,1 @@
-"""Agent tools: retrieval over the couple's docs, RSVP/guest, timeline."""
+"""Copilot tools: grounded retrieval over the couple's own memories."""

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     )
 
     environment: str = "local"
+    app_name: str = "Vow Atelier"
 
     # LiteLLM proxy (the only outbound LLM transport).
     litellm_base_url: str = "http://localhost:4000"
@@ -35,7 +36,7 @@ class Settings(BaseSettings):
     openai_creative_model: str = "gpt-4o-mini"
 
     # Vector store.
-    database_url: str = "postgresql+psycopg://wedding:wedding@localhost:5432/wedding"
+    database_url: str = "postgresql+psycopg://vows:vows@localhost:5432/vows"
     embed_dim: int = 768
 
     # Pluggable backends. Defaults are offline-safe (no external services), so
@@ -48,8 +49,18 @@ class Settings(BaseSettings):
     # Behaviour.
     request_timeout: float = 60.0
 
-    # The wedding (drives countdowns / deadlines). ISO date.
-    event_date: str = "2026-08-22"
+    # The couple (personalises copy; never sent to a cloud route).
+    partner_a: str = "You"
+    partner_b: str = "Your partner"
+
+    # The ceremony. `ceremony_date` drives a gentle countdown; `ceremony_style`
+    # tunes default inspiration (see app/modules/library.py).
+    ceremony_date: str = "2026-08-22"
+    ceremony_style: str = "modern-personal"
+
+    # Spoken-word pace (words per minute) used to estimate vow reading time.
+    # ~105 wpm is a natural, emotional delivery pace — slower than silent reading.
+    speaking_wpm: int = 105
 
 
 @lru_cache

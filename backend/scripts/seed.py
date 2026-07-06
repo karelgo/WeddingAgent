@@ -1,10 +1,10 @@
-"""Seed the configured vector store with the sample corpus (Phase 4 smoke test).
+"""Seed the configured vector store with the sample memories.
 
     python backend/scripts/seed.py
 
 With VECTOR_STORE_BACKEND=pgvector this persists into Postgres. Then try:
 
-    python backend/scripts/seed.py --query "when is the final venue payment due"
+    python backend/scripts/seed.py --query "the proposal at the lighthouse"
 """
 
 from __future__ import annotations

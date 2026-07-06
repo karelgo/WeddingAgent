@@ -1,1 +1,1 @@
-"""Wedding Concierge backend package."""
+"""Vow Atelier backend package."""

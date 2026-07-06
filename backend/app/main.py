@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the Wedding Concierge backend."""
+"""FastAPI entrypoint for the Vow Atelier backend."""
 
 from __future__ import annotations
 
@@ -8,18 +8,27 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import routes_chat, routes_story
+from app.api import (
+    routes_balance,
+    routes_copilot,
+    routes_critique,
+    routes_delivery,
+    routes_interview,
+    routes_library,
+    routes_memories,
+    routes_vows,
+)
 from app.config import get_settings
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("wedding.main")
+logger = logging.getLogger("vows.main")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
-    # In-memory store is process-local — seed it on startup so the concierge has
-    # data to answer over. pgvector persists; seed it once via scripts/seed.py.
+    # In-memory store is process-local — seed it on startup so the studio has
+    # sample memories to surface. pgvector persists; seed it via scripts/seed.py.
     if s.vector_store_backend == "memory":
         try:
             from app.ingest import embed
@@ -30,16 +39,17 @@ async def lifespan(app: FastAPI):
                 embedder=embed.get_shared_embedder(),
                 store=embed.get_shared_store(),
             )
-            logger.info("Seeded in-memory store with %d chunks from the sample corpus.", n)
+            logger.info("Seeded in-memory store with %d chunks of sample memories.", n)
         except Exception:  # noqa: BLE001
             logger.warning("Sample seeding failed; the store starts empty.", exc_info=True)
     else:
-        logger.info("vector_store_backend=%s — run scripts/seed.py to load data.", s.vector_store_backend)
+        logger.info("vector_store_backend=%s — run scripts/seed.py to load memories.", s.vector_store_backend)
     yield
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Wedding Concierge API", version="0.1.0", lifespan=lifespan)
+    s = get_settings()
+    app = FastAPI(title=f"{s.app_name} API", version="1.0.0", lifespan=lifespan)
 
     # Dev CORS: the browser frontend calls the API directly. Tighten in prod.
     app.add_middleware(
@@ -50,24 +60,30 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.include_router(routes_chat.router)
-    app.include_router(routes_story.router)
-    # Vow Assistant router is mounted in Phase 7.
-    try:
-        from app.api import routes_vows
-
-        app.include_router(routes_vows.router)
-    except Exception:  # noqa: BLE001 — not present until Phase 7
-        logger.info("Vow Assistant router not mounted yet.")
+    for module in (
+        routes_copilot, routes_vows, routes_interview, routes_critique,
+        routes_balance, routes_delivery, routes_library, routes_memories,
+    ):
+        app.include_router(module.router)
 
     @app.get("/health", tags=["meta"])
     def health() -> dict:
         s = get_settings()
         return {
             "status": "ok",
+            "app": s.app_name,
             "environment": s.environment,
             "embedder_backend": s.embedder_backend,
             "vector_store_backend": s.vector_store_backend,
+        }
+
+    @app.get("/", tags=["meta"])
+    def root() -> dict:
+        s = get_settings()
+        return {
+            "app": s.app_name,
+            "tagline": "Write wedding vows that sound like you.",
+            "surfaces": ["copilot", "vows", "interview", "critique", "balance", "delivery", "library", "memories"],
         }
 
     return app

@@ -1,1 +1,1 @@
-"""Surprise modules: Story of Us (reveal) and the private Vow Assistant."""
+"""Vow studio modules: writing, interview, critique, balance, delivery, library."""
