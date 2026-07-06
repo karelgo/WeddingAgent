@@ -1,41 +1,37 @@
-"""Loaders for the couple's documents.
+"""Loaders for the couple's memories — the raw material vows are built from.
 
-Sources:
-  - Venue/vendor contracts (PDF)            -> CONTRACT
-  - Vendor email threads (.eml / pasted)    -> EMAIL
-  - Guest list (CSV / XLSX)                 -> GUEST   (structured + text)
-  - Budget sheet (CSV)                      -> BUDGET  (structured + text)
-  - Relationship corpus:
-      WhatsApp export (.txt)                -> CHAT
-      iMessage export (.csv)                -> CHAT
-      photo captions (.csv / .txt)          -> CAPTION
-      milestones (.md)                      -> MILESTONE
+Sources (all personal, all PII):
+  - Milestones (.md)                        -> MILESTONE  (how you met, the proposal…)
+  - Freeform memory notes (.md / .txt)      -> MEMORY     (blank-line-separated blocks)
+  - Photo captions (.csv / .txt)            -> CAPTION
+  - WhatsApp export (.txt)                  -> CHAT
+  - iMessage export (.csv)                  -> CHAT
+  - Love letters / cards (.txt / .md)       -> LETTER
+  - Answers from the guided interview       -> INTERVIEW  (added via ingest_memories)
 
 PII policy: everything defaults to is_pii=True (fail-safe). Only explicitly
-de-identified, generic content should be marked NON-PII by a caller.
+de-identified, generic content should be marked NON-PII by a caller. The vow
+studio never sends any of this to a cloud route.
 """
 
 from __future__ import annotations
 
 import csv
-import email
-import io
 import re
 from dataclasses import dataclass, field
-from email import policy
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
 
 class SourceType(str, Enum):
-    CONTRACT = "contract"
-    EMAIL = "email"
-    GUEST = "guest"
-    BUDGET = "budget"
-    CHAT = "chat"
-    CAPTION = "caption"
-    MILESTONE = "milestone"
+    MILESTONE = "milestone"   # relationship milestones (how you met, the proposal…)
+    MEMORY = "memory"         # freeform notes, one memory per block
+    CAPTION = "caption"       # photo captions
+    CHAT = "chat"             # message exports (WhatsApp / iMessage)
+    LETTER = "letter"         # love letters, cards, old messages
+    INTERVIEW = "interview"   # answers from the guided memory interview
+    DRAFT = "draft"           # a vow draft in progress (not usually retrieved)
     OTHER = "other"
 
 
@@ -48,228 +44,120 @@ class IngestDoc:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass
-class Guest:
-    name: str
-    email: str = ""
-    rsvp: str = "pending"  # yes | no | pending
-    dietary: str = ""
-    plus_one: str = ""  # name or "yes"/"no"/""
-    table: str = ""
-
-    def as_text(self) -> str:
-        parts = [f"Guest: {self.name}"]
-        if self.email:
-            parts.append(f"email {self.email}")
-        parts.append(f"RSVP {self.rsvp or 'pending'}")
-        if self.dietary:
-            parts.append(f"dietary: {self.dietary}")
-        if self.plus_one:
-            parts.append(f"plus-one: {self.plus_one}")
-        if self.table:
-            parts.append(f"table {self.table}")
-        return ", ".join(parts)
-
-
-@dataclass
-class BudgetItem:
-    category: str
-    item: str
-    estimated: float = 0.0
-    actual: float = 0.0
-    paid: bool = False
-    vendor: str = ""
-
-    def as_text(self) -> str:
-        status = "paid" if self.paid else "unpaid"
-        return (
-            f"Budget [{self.category}] {self.item}"
-            + (f" ({self.vendor})" if self.vendor else "")
-            + f": estimated {self.estimated:.0f}, actual {self.actual:.0f}, {status}"
-        )
-
-
 # ---------------------------------------------------------------------------
-# Contracts (PDF)
+# Milestones (markdown, split by heading)
 # ---------------------------------------------------------------------------
-def load_pdf(path: str | Path, *, source_type: SourceType = SourceType.CONTRACT, is_pii: bool = True) -> IngestDoc:
-    from pypdf import PdfReader
-
-    path = Path(path)
-    reader = PdfReader(str(path))
-    pages = [(p.extract_text() or "") for p in reader.pages]
-    return IngestDoc(
-        text="\n\n".join(pages).strip(),
-        source=path.name,
-        source_type=source_type,
-        is_pii=is_pii,
-        metadata={"pages": len(pages), "path": str(path)},
-    )
+def load_milestones(path: str | Path, *, is_pii: bool = True) -> list[IngestDoc]:
+    return load_milestones_text(Path(path).read_text(encoding="utf-8"), source=Path(path).name, is_pii=is_pii)
 
 
-# ---------------------------------------------------------------------------
-# Vendor emails (.eml or pasted text)
-# ---------------------------------------------------------------------------
-def load_email(path: str | Path, *, is_pii: bool = True) -> IngestDoc:
-    raw = Path(path).read_bytes()
-    return _parse_email(raw, source=Path(path).name, is_pii=is_pii)
+def load_milestones_text(raw: str, *, source: str = "milestones.md", is_pii: bool = True) -> list[IngestDoc]:
+    """Split markdown into sections by heading; each section is a doc."""
+    sections: list[tuple[str, list[str]]] = []
+    current_title = "Milestones"
+    current_body: list[str] = []
+    for line in raw.splitlines():
+        heading = re.match(r"^#{1,6}\s+(.*)$", line)
+        if heading:
+            if current_body:
+                sections.append((current_title, current_body))
+            current_title = heading.group(1).strip()
+            current_body = []
+        else:
+            current_body.append(line)
+    if current_body:
+        sections.append((current_title, current_body))
 
-
-def load_email_text(raw_text: str, *, source: str = "pasted-email", is_pii: bool = True) -> IngestDoc:
-    return _parse_email(raw_text.encode("utf-8"), source=source, is_pii=is_pii)
-
-
-def _parse_email(raw: bytes, *, source: str, is_pii: bool) -> IngestDoc:
-    msg = email.message_from_bytes(raw, policy=policy.default)
-    subject = str(msg.get("subject", "")).strip()
-    sender = str(msg.get("from", "")).strip()
-    to = str(msg.get("to", "")).strip()
-    date = str(msg.get("date", "")).strip()
-    body = ""
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain":
-                body = part.get_content()
-                break
-    else:
-        body = msg.get_content() if msg.get_content_type() == "text/plain" else str(msg.get_payload())
-    text = f"Subject: {subject}\nFrom: {sender}\nTo: {to}\nDate: {date}\n\n{body}".strip()
-    return IngestDoc(
-        text=text,
-        source=subject or source,
-        source_type=SourceType.EMAIL,
-        is_pii=is_pii,
-        metadata={"subject": subject, "from": sender, "to": to, "date": date},
-    )
-
-
-# ---------------------------------------------------------------------------
-# Guest list (CSV / XLSX)
-# ---------------------------------------------------------------------------
-_GUEST_ALIASES = {
-    "name": "name",
-    "guest": "name",
-    "full name": "name",
-    "email": "email",
-    "e-mail": "email",
-    "rsvp": "rsvp",
-    "attending": "rsvp",
-    "dietary": "dietary",
-    "dietary needs": "dietary",
-    "diet": "dietary",
-    "allergies": "dietary",
-    "plus one": "plus_one",
-    "plus-one": "plus_one",
-    "plus_one": "plus_one",
-    "+1": "plus_one",
-    "table": "table",
-    "table number": "table",
-    "seat": "table",
-}
-
-
-def _norm_guest_row(row: dict[str, Any]) -> Guest:
-    mapped: dict[str, str] = {}
-    for key, value in row.items():
-        if key is None:
+    docs: list[IngestDoc] = []
+    for title, body in sections:
+        body_text = "\n".join(body).strip()
+        if not body_text:
             continue
-        field_name = _GUEST_ALIASES.get(str(key).strip().lower())
-        if field_name:
-            mapped[field_name] = "" if value is None else str(value).strip()
-    return Guest(
-        name=mapped.get("name", ""),
-        email=mapped.get("email", ""),
-        rsvp=(mapped.get("rsvp", "") or "pending").lower(),
-        dietary=mapped.get("dietary", ""),
-        plus_one=mapped.get("plus_one", ""),
-        table=mapped.get("table", ""),
-    )
-
-
-def load_guests(path: str | Path) -> tuple[list[Guest], list[IngestDoc]]:
-    path = Path(path)
-    if path.suffix.lower() in {".xlsx", ".xlsm"}:
-        rows = _read_xlsx_rows(path)
-    else:
-        rows = list(csv.DictReader(path.read_text(encoding="utf-8").splitlines()))
-    guests = [_norm_guest_row(r) for r in rows]
-    guests = [g for g in guests if g.name]
-    docs = [
-        IngestDoc(
-            text=g.as_text(),
-            source=f"guest:{g.name}",
-            source_type=SourceType.GUEST,
-            is_pii=True,
-            metadata={"name": g.name, "rsvp": g.rsvp, "table": g.table},
-        )
-        for g in guests
-    ]
-    return guests, docs
-
-
-def _read_xlsx_rows(path: Path) -> list[dict[str, Any]]:
-    from openpyxl import load_workbook
-
-    wb = load_workbook(filename=str(path), read_only=True, data_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
-    try:
-        header = [str(h).strip() if h is not None else "" for h in next(rows_iter)]
-    except StopIteration:
-        return []
-    out: list[dict[str, Any]] = []
-    for values in rows_iter:
-        out.append({header[i]: values[i] for i in range(min(len(header), len(values)))})
-    wb.close()
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Budget sheet (CSV): category,item,estimated,actual,paid,vendor
-# ---------------------------------------------------------------------------
-def load_budget(path: str | Path) -> tuple[list[BudgetItem], list[IngestDoc]]:
-    path = Path(path)
-    rows = list(csv.DictReader(path.read_text(encoding="utf-8").splitlines()))
-    items: list[BudgetItem] = []
-    for r in rows:
-        rl = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
-        if not rl.get("item") and not rl.get("category"):
-            continue
-        items.append(
-            BudgetItem(
-                category=rl.get("category", ""),
-                item=rl.get("item", ""),
-                estimated=_to_float(rl.get("estimated")),
-                actual=_to_float(rl.get("actual")),
-                paid=str(rl.get("paid", "")).lower() in {"1", "true", "yes", "y", "paid"},
-                vendor=rl.get("vendor", ""),
+        docs.append(
+            IngestDoc(
+                text=f"{title}\n{body_text}",
+                source=f"milestone:{title}",
+                source_type=SourceType.MILESTONE,
+                is_pii=is_pii,
+                metadata={"title": title},
             )
         )
-    docs = [
-        IngestDoc(
-            text=it.as_text(),
-            source=f"budget:{it.category}:{it.item}",
-            source_type=SourceType.BUDGET,
-            is_pii=True,
-            metadata={"category": it.category, "estimated": it.estimated, "actual": it.actual},
-        )
-        for it in items
-    ]
-    return items, docs
-
-
-def _to_float(value: Any) -> float:
-    if value is None:
-        return 0.0
-    s = re.sub(r"[^0-9.\-]", "", str(value))
-    try:
-        return float(s) if s else 0.0
-    except ValueError:
-        return 0.0
+    return docs
 
 
 # ---------------------------------------------------------------------------
-# Relationship corpus: WhatsApp / iMessage / captions / milestones
+# Freeform memory notes — one memory per blank-line-separated block
+# ---------------------------------------------------------------------------
+def load_memory_notes(path: str | Path, *, is_pii: bool = True) -> list[IngestDoc]:
+    return load_memory_notes_text(Path(path).read_text(encoding="utf-8"), source=Path(path).name, is_pii=is_pii)
+
+
+def load_memory_notes_text(raw: str, *, source: str = "memories", is_pii: bool = True) -> list[IngestDoc]:
+    """Split on blank lines; each block is one memory. Markdown bullets are also
+    treated as one memory each so quick jotted lists work."""
+    blocks: list[str] = []
+    for block in re.split(r"\n\s*\n", raw.strip()):
+        block = block.strip()
+        if not block:
+            continue
+        bullet_lines = [ln for ln in block.splitlines() if re.match(r"^\s*[-*]\s+", ln)]
+        if bullet_lines and len(bullet_lines) == len(block.splitlines()):
+            blocks.extend(re.sub(r"^\s*[-*]\s+", "", ln).strip() for ln in bullet_lines)
+        else:
+            blocks.append(block)
+    docs: list[IngestDoc] = []
+    for i, text in enumerate(b for b in blocks if b.strip()):
+        docs.append(
+            IngestDoc(
+                text=text,
+                source=f"memory:{i}",
+                source_type=SourceType.MEMORY,
+                is_pii=is_pii,
+                metadata={"index": i},
+            )
+        )
+    return docs
+
+
+# ---------------------------------------------------------------------------
+# Photo captions. CSV (filename,caption[,date]) or one caption per line.
+# ---------------------------------------------------------------------------
+def load_captions(path: str | Path, *, is_pii: bool = True) -> list[IngestDoc]:
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    docs: list[IngestDoc] = []
+    if path.suffix.lower() == ".csv":
+        for r in csv.DictReader(text.splitlines()):
+            rl = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
+            caption = rl.get("caption") or rl.get("text") or ""
+            if not caption:
+                continue
+            fname = rl.get("filename") or rl.get("file") or ""
+            docs.append(
+                IngestDoc(
+                    text=caption,
+                    source=f"caption:{fname or caption[:24]}",
+                    source_type=SourceType.CAPTION,
+                    is_pii=is_pii,
+                    metadata={"filename": fname, "date": rl.get("date", "")},
+                )
+            )
+    else:
+        for i, line in enumerate(text.splitlines()):
+            if line.strip():
+                docs.append(
+                    IngestDoc(
+                        text=line.strip(),
+                        source=f"caption:{i}",
+                        source_type=SourceType.CAPTION,
+                        is_pii=is_pii,
+                    )
+                )
+    return docs
+
+
+# ---------------------------------------------------------------------------
+# Message exports: WhatsApp / iMessage
 # ---------------------------------------------------------------------------
 # WhatsApp: "12/03/22, 21:14 - Alex: message"  or  "[2022-03-12, 21:14:05] Alex: message"
 _WA_LINE = re.compile(
@@ -331,81 +219,10 @@ def load_imessage_csv(path: str | Path, *, is_pii: bool = True) -> IngestDoc:
     )
 
 
-def load_captions(path: str | Path, *, is_pii: bool = True) -> list[IngestDoc]:
-    """Photo captions. CSV (filename,caption[,date]) or one caption per line."""
-    path = Path(path)
-    text = path.read_text(encoding="utf-8")
-    docs: list[IngestDoc] = []
-    if path.suffix.lower() == ".csv":
-        for r in csv.DictReader(text.splitlines()):
-            rl = {(k or "").strip().lower(): (v or "").strip() for k, v in r.items()}
-            caption = rl.get("caption") or rl.get("text") or ""
-            if not caption:
-                continue
-            fname = rl.get("filename") or rl.get("file") or ""
-            docs.append(
-                IngestDoc(
-                    text=caption,
-                    source=f"caption:{fname or caption[:24]}",
-                    source_type=SourceType.CAPTION,
-                    is_pii=is_pii,
-                    metadata={"filename": fname, "date": rl.get("date", "")},
-                )
-            )
-    else:
-        for i, line in enumerate(text.splitlines()):
-            if line.strip():
-                docs.append(
-                    IngestDoc(
-                        text=line.strip(),
-                        source=f"caption:{i}",
-                        source_type=SourceType.CAPTION,
-                        is_pii=is_pii,
-                    )
-                )
-    return docs
-
-
-def load_milestones(path: str | Path, *, is_pii: bool = True) -> list[IngestDoc]:
-    return load_milestones_text(Path(path).read_text(encoding="utf-8"), source=Path(path).name, is_pii=is_pii)
-
-
-def load_milestones_text(raw: str, *, source: str = "milestones.md", is_pii: bool = True) -> list[IngestDoc]:
-    """Split markdown into sections by heading; each section is a doc."""
-    sections: list[tuple[str, list[str]]] = []
-    current_title = "Milestones"
-    current_body: list[str] = []
-    for line in raw.splitlines():
-        heading = re.match(r"^#{1,6}\s+(.*)$", line)
-        if heading:
-            if current_body:
-                sections.append((current_title, current_body))
-            current_title = heading.group(1).strip()
-            current_body = []
-        else:
-            current_body.append(line)
-    if current_body:
-        sections.append((current_title, current_body))
-
-    docs: list[IngestDoc] = []
-    for title, body in sections:
-        body_text = "\n".join(body).strip()
-        if not body_text:
-            continue
-        docs.append(
-            IngestDoc(
-                text=f"{title}\n{body_text}",
-                source=f"milestone:{title}",
-                source_type=SourceType.MILESTONE,
-                is_pii=is_pii,
-                metadata={"title": title},
-            )
-        )
-    return docs
-
-
+# ---------------------------------------------------------------------------
+# Generic text: love letters, cards, or any plain-text / markdown memory
+# ---------------------------------------------------------------------------
 def load_text(path: str | Path, *, source_type: SourceType = SourceType.OTHER, is_pii: bool = True) -> IngestDoc:
-    """Generic plain-text / markdown loader."""
     path = Path(path)
     return IngestDoc(
         text=path.read_text(encoding="utf-8").strip(),

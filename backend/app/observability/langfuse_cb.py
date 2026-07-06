@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from app.config import get_settings
 
-logger = logging.getLogger("wedding.observability")
+logger = logging.getLogger("vows.observability")
 
 
 def _configured() -> bool:

@@ -1,1 +1,1 @@
-"""Specialist agents: logistics, budget, guest, surprise."""
+"""Vow copilot specialist nodes (remember, draft, refine, critique, …)."""

@@ -1,58 +1,83 @@
-# Wedding Concierge
+# Vow Atelier
 
-A self-hosted, **EU-data-resident** multi-agent wedding planning + keepsake
-platform. Two faces:
+**An agentic studio for writing wedding vows that sound like _you_.**
 
-1. **Operational** — a LangGraph supervisor routing to specialist agents
-   (logistics, budget, guest) that answer over the couple's *own* documents.
-2. **Sentimental** — two surprise modules:
-   - **Story of Us** — an LLM-generated, **human-edited** relationship narrative
-     + a guest quiz, revealed at the reception.
-   - **Vow Assistant** — a private, retrieval-grounded tool that resurfaces
-     forgotten shared moments and helps draft heartfelt, *non-AI-sounding* vows.
+Most vows sound the same because people sit down to a blank page and reach for
+clichés — _my best friend, my soulmate, happily ever after_. Vow Atelier does the
+opposite. It helps you **remember the real moments**, **say them in your own
+voice**, and **deliver them without falling apart** — grounded entirely in your
+own memories, on a model that runs on **your own infrastructure**.
 
-> **Compliance core.** All guest PII, relationship history, photos, and message
-> exports stay on local infrastructure (a DGX Spark serving an OpenAI-compatible
-> endpoint). They are *only* processed by the local model and **never** reach a
-> cloud provider — enforced in code (see [The PII model](#the-pii-model)), not by
-> convention.
+> **Privacy is the whole point, and it is enforced in code.** Your memories,
+> drafts, and finished vows are processed *only* by a local model and **never**
+> reach a cloud provider — enforced by a fail-closed PII guard
+> (see [The privacy model](#the-privacy-model)), not by convention. The one
+> exception is the generic inspiration library, which contains no personal data.
 
 ---
 
-## Architecture
+## What it does
+
+Six surfaces, one agentic backend:
+
+| Surface        | What it's for                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| **Copilot**    | A chat that classifies what you need and routes you to the right tool, doing light work inline. |
+| **Interview**  | A guided, adaptive Q&A that draws out concrete stories and distils them into *moments*.   |
+| **Write**      | Draft from your chosen moments; live cliché highlighting, reading-time, promise counting; de-cliché ("sound like me"); critique; translate; export. |
+| **Inspire**    | A library of vow **traditions** (secular, humanist, Christian, Jewish, Hindu, Quaker, handfasting, …), structural **templates**, and public-domain **quotes**. |
+| **Deliver**    | Reading-time estimate, breath marks, emotional beats, practice notes, and a phone **teleprompter**. |
+| **Balance**    | Compare two partners' drafts by the numbers — length, promises, accidentally-identical lines — **without either partner reading the other's words**. |
+
+Everything degrades gracefully: with no model server running, the app still
+surfaces real moments, scores tone, detects clichés, times delivery, and checks
+balance — all deterministic and offline.
+
+---
+
+## The agentic architecture
+
+The Copilot is a **LangGraph supervisor** that classifies intent (deterministic
+keyword scoring, with the local model only as a tie-breaker) and routes to a
+specialist node. Each node delegates to a focused module:
 
 ```
-                Next.js 15 frontend (dashboard · story reveal · private vows)
-                                   │  HTTP
+        Next.js 15 PWA  (copilot · interview · write · inspire · deliver · balance)
+                                   │  HTTP  (/api/* proxied → backend)
                                    ▼
                          FastAPI  (app/main.py)
-        ┌──────────────┬──────────┴───────────┬───────────────────┐
-        ▼              ▼                        ▼                   ▼
-   /chat           /story                    /vows              /health
-   LangGraph    Story of Us               Vow Assistant
-   supervisor   (approval gate)           (private, HITL)
-        │              │                        │
-        └──────────────┴────────────┬──────────┘
-                                     ▼
-                         app/llm/gateway.py  ◀── the PII guard (fail closed)
-                                     │
-                                     ▼
-                            LiteLLM proxy  ──► Langfuse (traces, cost)
-              ┌──────────────────────┴───────────────────────┐
-              ▼                                               ▼
-   local-pii / local-embeddings                        cloud-creative
-   (DGX Spark · ALL PII)                                (Anthropic→OpenAI,
-                                                         NON-PII only)
+                                   │
+                   ┌───────────────┴───────────────┐
+                   ▼                                ▼
+        /copilot  → LangGraph supervisor      the vow modules
+        classify intent → specialist node     ├ vows       (draft · outline · humanize · translate)
+         remember · draft · refine ·          ├ interview  (adaptive questions → moments)
+         critique · structure · deliver ·     ├ analysis   (cliché spans · tone · reading time · promises)
+         inspire · balance · interview        ├ critique   (scored feedback, never a rewrite)
+                   │                           ├ balance    (two-draft harmony, deterministic)
+                   ▼                           ├ delivery   (breath marks · beats · teleprompter)
+        app/graph/tools/rag.py  ──►  retrieval └ library    (traditions · templates · quotes)
+                   │
+                   ▼
+        app/llm/gateway.py  ◀── the PII guard (fail closed)
+                   │
+                   ▼
+          LiteLLM proxy  ──► Langfuse (traces, cost)
+       ┌───────────┴───────────────┐
+       ▼                           ▼
+  local-pii / local-embeddings   cloud-creative
+  (your model server · ALL       (Anthropic→OpenAI,
+   personal content)              generic phrasing only)
 
-   pgvector (Postgres)  ◀── ingestion: contracts, emails, guests, budget,
-                            chat exports, captions, milestones (all PII-flagged)
+  pgvector (Postgres)  ◀── your memories: milestones, notes, captions,
+                           chat exports, love letters, interview answers
 ```
 
 ---
 
-## The PII model
+## The privacy model
 
-This is the whole point, so it is enforced in code.
+This is enforced in code, not by convention.
 
 `backend/app/llm/tags.py` declares two tags and the only routes each may use:
 
@@ -73,42 +98,41 @@ NON_PII  -> { local-pii, local-embeddings, cloud-creative }
 
 How tags flow through the app:
 
-- **Ingestion** flags all relationship/guest/contract/budget content as PII.
-- **Retrieval** (`ingest/embed.py:retrieve`) sets `pii_in_context = True` if any
-  retrieved chunk is PII.
-- **Agents** then call the gateway with `tag=PII` and the **local** route. The
-  operational agents never use the cloud route at all.
-- The **only** cloud-eligible path is the Vow Assistant's *generic* anti-cliché
-  rules (`ANTI_AI_VOICE_RULES`) — text with no personal data. The user-facing
-  rewrite of real content (`humanize()`) still runs local.
-
-LiteLLM is the **transport**; this guard is the **policy** (see
-[litellm/README.md](litellm/README.md)).
+- **Ingestion** flags every memory (milestones, notes, captions, chats, letters,
+  interview answers) as PII.
+- **Retrieval** sets `pii_in_context = True` if any retrieved chunk is PII.
+- **Every vow module** — drafting, humanizing, the interview's adaptive
+  follow-ups, translation, critique coaching — calls the gateway with `tag=PII`
+  and the **local** route. Analysis, delivery, and balance are pure functions and
+  call no model at all.
+- The **only** cloud-eligible path is the inspiration library's *generic* phrasing
+  (`vows.refine_style_guide`, `ANTI_AI_VOICE_RULES`) — text with no personal data.
 
 Prove it:
 
 ```bash
-cd backend && uv run pytest tests/test_pii_guard.py -v   # 13 tests, fail-closed
+cd backend && uv run pytest tests/test_pii_guard.py -v   # the fail-closed hard gate
 ```
 
 ---
 
 ## Quickstart
 
-### Option A — full local stack (with a DGX Spark / vLLM endpoint)
+### Option A — full local stack (with your own model server)
 
 ```bash
 cp .env.example .env
-# Point DGX_SPARK_BASE_URL at your OpenAI-compatible server and set the model
-# names (DGX_SPARK_MODEL=openai/<served-name>, DGX_SPARK_EMBED_MODEL=...).
+# Point DGX_SPARK_BASE_URL at your OpenAI-compatible server (vLLM/Ollama/…) and
+# set the model names (DGX_SPARK_MODEL=openai/<served-name>, DGX_SPARK_EMBED_MODEL=…).
 docker compose up --build
 ```
 
 ### Option B — no-GPU demo (kick the tires, no model server)
 
-Use the offline-safe backends. Retrieval uses a deterministic local embedder and
-agents return grounded, templated answers — nothing leaves your machine, and no
-GPU is needed.
+Use the offline-safe backends. Retrieval uses a deterministic local embedder,
+drafting returns grounded templated variants, and all the deterministic tools
+(cliché detection, tone, reading time, balance, delivery) work fully — nothing
+leaves your machine and no GPU is needed.
 
 ```bash
 cp .env.example .env
@@ -118,21 +142,21 @@ cp .env.example .env
 docker compose up --build
 ```
 
-| Service       | URL                   | Notes                              |
-| ------------- | --------------------- | ---------------------------------- |
-| Frontend      | http://localhost:3001 | dashboard · story · vows           |
-| Backend (API) | http://localhost:8000 | FastAPI; `/docs` for OpenAPI       |
-| Langfuse      | http://localhost:3000 | self-hosted prod tracing           |
-| LiteLLM       | http://localhost:4000 | LLM gateway / routing / cost       |
-| Postgres      | localhost:5432        | pgvector + the `langfuse` database |
+| Service       | URL                   | Notes                                |
+| ------------- | --------------------- | ------------------------------------ |
+| Frontend      | http://localhost:3001 | copilot · interview · write · …      |
+| Backend (API) | http://localhost:8000 | FastAPI; `/docs` for OpenAPI         |
+| Langfuse      | http://localhost:3000 | self-hosted prod tracing             |
+| LiteLLM       | http://localhost:4000 | LLM gateway / routing / cost         |
+| Postgres      | localhost:5432        | pgvector + the `langfuse` database   |
 
-With `VECTOR_STORE_BACKEND=pgvector`, seed the corpus once:
+With `VECTOR_STORE_BACKEND=pgvector`, seed the sample memories once:
 
 ```bash
-docker compose exec backend uv run python scripts/seed.py --query "when is the final venue payment due"
+docker compose exec backend uv run python scripts/seed.py --query "the proposal at the lighthouse"
 ```
 
-(In-memory mode auto-seeds the sample corpus on startup.)
+(In-memory mode auto-seeds the sample memories on startup.)
 
 ---
 
@@ -140,58 +164,52 @@ docker compose exec backend uv run python scripts/seed.py --query "when is the f
 
 The frontend is an installable Progressive Web App. The browser/phone only ever
 talks to the **frontend** origin, which proxies `/api/*` to the backend
-internally — so there's a single origin to expose, no CORS, and PII still only
-flows between your own machines.
+internally — so there's a single origin to expose, no CORS, and personal content
+still only flows between your own machines.
 
 **Install (once):** open the app URL in Safari → **Share → Add to Home Screen**.
-It gets the heart icon and launches fullscreen, like a native app.
 
 **Reach it from anywhere — pick one:**
 
-- **Tailscale (recommended — private, no domain, automatic HTTPS).** Install
-  Tailscale on the host and your iPhone (same tailnet), then expose *only* the
-  frontend over HTTPS:
+- **Tailscale (recommended — private, no domain, automatic HTTPS).**
   ```bash
   tailscale serve --bg 3001     # → https://<host>.<tailnet>.ts.net  (proxies :3001)
   ```
-  Open that HTTPS URL on the iPhone and Add to Home Screen. Traffic stays inside
-  your private tailnet; nothing is published to the internet.
-
-- **Your own domain + automatic TLS (Caddy).** Point an A record at the host,
-  open ports 80/443, then:
+- **Your own domain + automatic TLS (Caddy).**
   ```bash
-  DOMAIN=wedding.example.com docker compose --profile tls up -d
+  DOMAIN=vows.example.com docker compose --profile tls up -d
   ```
-  Caddy fetches a Let's Encrypt cert and serves `https://wedding.example.com`.
-
 - **Same WiFi only (no HTTPS).** `http://<computer-ip>:3001`
-  (`ipconfig getifaddr en0` on macOS). Add-to-Home-Screen still works; but the
-  offline service worker needs HTTPS, so prefer a tunnel.
 
-> The service worker **never caches `/api`** responses, so PII is never persisted
-> on the device. iOS needs HTTPS for the service worker — Tailscale/Caddy provide
-> it automatically.
+> The service worker **never caches `/api`** responses, so drafts and memories are
+> never persisted on the device. iOS needs HTTPS for the service worker —
+> Tailscale/Caddy provide it automatically.
 
 ## Develop & test (local, no Docker)
 
 ```bash
 cd backend
 uv sync --extra dev
-uv run pytest -v          # 46 tests, all offline (guard, ingest, graph, story, vows)
+uv run pytest -v          # offline: guard, ingest, analysis, vows, interview, critique, balance, delivery, library, copilot
 ```
 
-| Suite                 | Covers                                                   |
-| --------------------- | -------------------------------------------------------- |
-| `test_pii_guard.py`   | fail-closed routing, no-bypass (the hard gate)           |
-| `test_ingest.py`      | loaders, chunking, PII flag propagation, retrieval       |
-| `test_graph.py`       | intent routing; PII context forces the local route       |
-| `test_story.py`       | reveal blocked until approved; quiz scoring              |
-| `test_vows.py`        | grounded moments; personal content stays local; rubric   |
+| Suite               | Covers                                                      |
+| ------------------- | ---------------------------------------------------------- |
+| `test_pii_guard.py` | fail-closed routing, no-bypass (the hard gate)             |
+| `test_ingest.py`    | memory loaders, chunking, PII-flag propagation, retrieval  |
+| `test_analysis.py`  | cliché spans, tone rubric, reading time, promise detection |
+| `test_vows.py`      | grounded moments; personal content stays local; drafting   |
+| `test_interview.py` | adaptive question selection; synthesis stays local         |
+| `test_critique.py`  | deterministic scoring; coaching stays local                |
+| `test_balance.py`   | metric comparison; no model call; shared-line detection    |
+| `test_delivery.py`  | breath marks, beats, teleprompter                          |
+| `test_library.py`   | traditions / templates / quotes / prompts                  |
+| `test_copilot.py`   | intent routing; PII forces the local route                 |
 
 Smoke scripts:
 
 ```bash
-uv run python scripts/seed.py                 # ingest sample corpus + retrieve
+uv run python scripts/seed.py                 # ingest sample memories + retrieve
 uv run python scripts/smoke_hello.py          # traced hello on the local route
 ```
 
@@ -199,7 +217,7 @@ uv run python scripts/smoke_hello.py          # traced hello on the local route
 
 ## Evals (LangSmith — eval-only)
 
-Prod PII traces go to **Langfuse**. **LangSmith** is wired *only* as the
+Prod traces go to **Langfuse**. **LangSmith** is wired *only* as the
 prompt-regression harness, so the vow tone prompt can't silently regress into
 Hallmark mush.
 
@@ -209,10 +227,10 @@ uv --directory backend run python ../evals/run_evals.py
 
 - Runs **offline** by default: scores the
   [vow_tone dataset](evals/datasets/vow_tone.jsonl) with the rubric in
-  `app/modules/vows.py:score_tone`, reports accuracy, and checks a generated
+  `app/modules/analysis.py:score_tone`, reports accuracy, and checks a generated
   draft beats a clichéd baseline.
 - If `LANGSMITH_API_KEY` is set, it also pushes the dataset and logs an
-  evaluation to LangSmith (EU endpoint). Tracing is enabled only for that run.
+  evaluation to LangSmith (EU endpoint).
 
 ---
 
@@ -223,16 +241,17 @@ litellm/     LiteLLM proxy config (routes + Langfuse callbacks) + README
 backend/
   app/
     llm/        gateway.py (PII guard) + tags.py
-    graph/      supervisor + agents/{logistics,budget,guest,surprise} + tools/
-    ingest/     loaders, embed (chunk→pgvector), sample corpus
-    modules/    story_of_us.py, vows.py
+    graph/      supervisor (intent routing) + agents/nodes.py + tools/rag.py
+    ingest/     loaders (memories), embed (chunk→pgvector), sample corpus
+    modules/    vows · interview · analysis · critique · balance · delivery · library
     observability/  langfuse_cb.py (prod) + langsmith.py (eval-only)
-    api/        routes_chat / routes_story / routes_vows
+    api/        routes_{copilot,vows,interview,critique,balance,delivery,library,memories}
     main.py
-  tests/        the 5 suites above
+  tests/        the 10 suites above
   scripts/      seed.py, smoke_hello.py
-frontend/     Next.js 15 (dashboard, Story of Us reveal, private vow workspace)
-evals/        LangSmith datasets + offline scoring
+  sample_data/  milestones · memory notes · captions · chat export · love letter
+frontend/     Next.js 15 PWA (home/copilot · interview · write · inspire · deliver · balance)
+evals/        LangSmith dataset + offline scoring
 ```
 
 ---
@@ -241,11 +260,11 @@ evals/        LangSmith datasets + offline scoring
 
 - **Langfuse**: this stack pins **v2** (Postgres-only) for a reliable
   one-command bring-up. For production, follow the Langfuse **v3** self-host
-  guide (adds ClickHouse, Redis, S3/MinIO, a worker); the app only needs the
-  public/secret keys + host, so the swap is config-only.
+  guide; the app only needs the public/secret keys + host, so the swap is
+  config-only.
 - **LangChain/LangGraph** are pinned to the 0.3/0.2 line — the matrix the
   Langfuse v2 SDK callback handler supports.
 - **No secrets in code.** Everything is read from the environment; `.env` is
   git-ignored. Replace every placeholder secret in `.env.example` before real use.
 - **Data residency.** Set `LANGSMITH_ENDPOINT` to the EU host (default in
-  `.env.example`) and keep the DGX endpoint on local infrastructure.
+  `.env.example`) and keep the model endpoint on local infrastructure.

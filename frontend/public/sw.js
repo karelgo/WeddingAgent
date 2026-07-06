@@ -1,11 +1,11 @@
-// Wedding Concierge service worker.
+// Vow Atelier service worker.
 //
-// PRIVACY: API responses (/api/*) are NEVER cached — they carry PII and must not
-// be persisted on the device. Only the app shell and content-hashed static
-// assets are cached, so the app opens instantly and shows a graceful offline
-// shell. Pages are network-first so they always update.
+// PRIVACY: API responses (/api/*) are NEVER cached — they carry the couple's
+// memories and vow drafts and must not be persisted on the device. Only the app
+// shell and content-hashed static assets are cached, so the app opens instantly
+// and shows a graceful offline shell. Pages are network-first so they update.
 
-const CACHE = "wc-static-v1";
+const CACHE = "vow-atelier-static-v1";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

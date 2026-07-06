@@ -12,8 +12,8 @@ LiteLLM is the **transport** for every model call. It is **not** the PII policy.
 
 | `model_name`            | Where it goes                    | PII allowed? |
 | ----------------------- | -------------------------------- | ------------ |
-| `local-pii`             | DGX Spark chat (OpenAI-compat)   | ✅ yes (local) |
-| `local-embeddings`      | DGX Spark embeddings             | ✅ yes (local) |
+| `local-pii`             | local model chat (OpenAI-compat)    | ✅ yes (local) |
+| `local-embeddings`      | local model embeddings             | ✅ yes (local) |
 | `cloud-creative`        | Anthropic (primary)              | ❌ NEVER      |
 | `cloud-creative-openai` | OpenAI (fallback for the above)  | ❌ NEVER      |
 
@@ -34,7 +34,7 @@ OPENAI_CREATIVE_MODEL=openai/gpt-4o-mini
 ```
 
 The `openai/` prefix plus `api_base` is the canonical way to point LiteLLM at a
-custom OpenAI-compatible server (your DGX Spark vLLM endpoint).
+custom OpenAI-compatible server (your local model server (e.g. a vLLM endpoint)).
 
 ## Tracing
 
@@ -49,7 +49,7 @@ LangGraph turn nests under one Langfuse trace.
 # List models the proxy is serving:
 curl -s http://localhost:4000/v1/models -H "Authorization: Bearer $LITELLM_MASTER_KEY" | jq
 
-# A traced hello on the LOCAL route (requires the DGX Spark endpoint to be up):
+# A traced hello on the LOCAL route (requires the local model endpoint to be up):
 python backend/scripts/smoke_hello.py
 ```
 

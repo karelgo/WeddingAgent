@@ -1,4 +1,4 @@
--- Runs once, on first Postgres init, as superuser against POSTGRES_DB (wedding).
+-- Runs once, on first Postgres init, as superuser against POSTGRES_DB (vows).
 -- 1) Enable pgvector in the application database.
 -- 2) Create a separate database for the self-hosted Langfuse instance.
 --

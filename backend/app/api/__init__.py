@@ -1,1 +1,1 @@
-"""FastAPI routers: concierge chat, Story of Us, Vow Assistant."""
+"""FastAPI routers for the Vow Atelier: copilot, vows, interview, library, …."""

@@ -1,5 +1,5 @@
-"""Vow Assistant tests — offline. Verifies grounding, the local-route invariant
-for personal content, and the tone rubric that guards against AI-sounding mush.
+"""Vow writing tests — offline. Verifies grounding, the local-route invariant for
+personal content, and the tone rubric that guards against AI-sounding mush.
 """
 
 from __future__ import annotations
@@ -69,6 +69,31 @@ def test_draft_uses_local_route_and_returns_variants(enforce_spy):
     assert res["variants"] and all(v.strip() for v in res["variants"])
     assert all(route == LOCAL_PII_ROUTE for _, route in enforce_spy)
     assert all(tag == PIITag.PII for tag, _ in enforce_spy)
+
+
+def test_draft_accepts_structure_and_addressee(enforce_spy):
+    res = vows.draft_vows(
+        moments=["the note in the thermos"],
+        structure=["Open", "Promise", "Close"],
+        to_name="Sam",
+        words=100,
+    )
+    assert res["variants"]
+    assert all(route == LOCAL_PII_ROUTE for _, route in enforce_spy)
+
+
+def test_outline_returns_sections_and_stays_local(enforce_spy):
+    out = vows.outline(moments=["the risotto disaster", "cereal o'clock"], kind="vows")
+    assert out["sections"] and all(s["title"] for s in out["sections"])
+    assert all(route == LOCAL_PII_ROUTE for _, route in enforce_spy)
+
+
+def test_translate_stays_local_and_falls_back_offline(enforce_spy):
+    original = "I promise to keep the good cereal in the cupboard."
+    out = vows.translate(original, language="Spanish")
+    assert out["language"] == "Spanish"
+    assert out["text"] == original  # offline fallback returns the source unchanged
+    assert all(route == LOCAL_PII_ROUTE for _, route in enforce_spy)
 
 
 def test_humanize_declichés_in_fallback():

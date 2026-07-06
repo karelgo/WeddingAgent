@@ -12,7 +12,7 @@ from typing import Iterable
 from app.ingest import embed
 from app.ingest.embed import RetrievalResult
 
-logger = logging.getLogger("wedding.rag")
+logger = logging.getLogger("vows.rag")
 
 
 def rag_search(
@@ -22,7 +22,7 @@ def rag_search(
     k: int = 5,
 ) -> RetrievalResult:
     """Retrieve over the couple's docs. Degrades to an empty result if the
-    embedding endpoint / store is unavailable, so the concierge stays up."""
+    embedding endpoint / store is unavailable, so the studio stays up."""
     try:
         return embed.retrieve(
             query,

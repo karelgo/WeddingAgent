@@ -25,7 +25,7 @@ from typing import Any
 from app.config import get_settings
 from app.llm.tags import ALLOWED_ROUTES, LOCAL_ROUTES, PIITag
 
-logger = logging.getLogger("wedding.gateway")
+logger = logging.getLogger("vows.gateway")
 
 __all__ = [
     "complete",

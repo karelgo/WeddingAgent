@@ -1,7 +1,7 @@
 [project]
-name = "wedding-concierge-backend"
-version = "0.1.0"
-description = "Wedding Concierge — LangGraph multi-agent backend with fail-closed PII routing."
+name = "vow-atelier-backend"
+version = "1.0.0"
+description = "Vow Atelier — an agentic wedding-vow studio with fail-closed PII routing."
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
@@ -26,9 +26,6 @@ dependencies = [
   # Vector store
   "psycopg[binary]>=3.2",
   "pgvector>=0.3",
-  # Loaders
-  "pypdf>=4.2",
-  "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]

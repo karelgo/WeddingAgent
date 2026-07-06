@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Wedding Concierge",
-    short_name: "Wedding",
-    description: "Private, EU-data-resident wedding planning & keepsake assistant.",
+    name: "Vow Atelier",
+    short_name: "Vows",
+    description: "Write wedding vows that sound like you — private and grounded in your own memories.",
     id: "/",
     start_url: "/",
     scope: "/",

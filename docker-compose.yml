@@ -1,13 +1,14 @@
-# Wedding Concierge — local, EU-data-resident stack.
+# Vow Atelier — local, EU-data-resident stack.
 #
 #   one command:  docker compose up --build
 #
-# PII-bearing inference is routed ONLY to the DGX Spark endpoint (external,
-# referenced via DGX_SPARK_BASE_URL). The cloud-creative route is NON-PII only;
-# the application-layer guard (backend/app/llm/gateway.py) is the enforcement
-# point — LiteLLM is the transport, not the policy.
+# The couple's memories, drafts, and vows are routed ONLY to the local model
+# endpoint (external, referenced via DGX_SPARK_BASE_URL — any OpenAI-compatible
+# server such as vLLM on your own hardware). The cloud-creative route is NON-PII
+# only; the application-layer guard (backend/app/llm/gateway.py) is the
+# enforcement point — LiteLLM is the transport, not the policy.
 
-name: wedding-concierge
+name: vow-atelier
 
 services:
   # ---------------------------------------------------------------------------
@@ -17,16 +18,16 @@ services:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-wedding}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wedding}
-      POSTGRES_DB: ${POSTGRES_DB:-wedding}
+      POSTGRES_USER: ${POSTGRES_USER:-vows}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vows}
+      POSTGRES_DB: ${POSTGRES_DB:-vows}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wedding} -d ${POSTGRES_DB:-wedding}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vows} -d ${POSTGRES_DB:-vows}"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -43,14 +44,14 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-wedding}:${POSTGRES_PASSWORD:-wedding}@postgres:5432/langfuse
+      DATABASE_URL: postgresql://${POSTGRES_USER:-vows}:${POSTGRES_PASSWORD:-vows}@postgres:5432/langfuse
       NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-changeme-nextauth-secret}
       SALT: ${LANGFUSE_SALT:-changeme-salt}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
       TELEMETRY_ENABLED: "false"
-      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-wedding-org}
-      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-wedding-project}
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-vow-atelier-org}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-vow-atelier-project}
       LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-0000000000000000000000000000000000000000}
       LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-0000000000000000000000000000000000000000}
       LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@example.com}
@@ -89,7 +90,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   # ---------------------------------------------------------------------------
-  # FastAPI backend (LangGraph supervisor + modules).
+  # FastAPI backend (vow copilot: LangGraph supervisor + specialist modules).
   # ---------------------------------------------------------------------------
   backend:
     build:
@@ -101,7 +102,7 @@ services:
       litellm:
         condition: service_started
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-wedding}:${POSTGRES_PASSWORD:-wedding}@postgres:5432/${POSTGRES_DB:-wedding}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-vows}:${POSTGRES_PASSWORD:-vows}@postgres:5432/${POSTGRES_DB:-vows}
       LITELLM_BASE_URL: http://litellm:4000
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-master-changeme}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-0000000000000000000000000000000000000000}
@@ -142,7 +143,7 @@ services:
 
   # Optional HTTPS reverse proxy for remote access with your OWN domain. Caddy
   # auto-provisions a Let's Encrypt cert. Opt-in:
-  #   DOMAIN=wedding.example.com docker compose --profile tls up -d
+  #   DOMAIN=vows.example.com docker compose --profile tls up -d
   # (For a no-domain private option, prefer Tailscale — see the README.)
   caddy:
     image: caddy:2
@@ -152,7 +153,7 @@ services:
       frontend:
         condition: service_started
     environment:
-      DOMAIN: ${DOMAIN:-wedding.local}
+      DOMAIN: ${DOMAIN:-vows.local}
     ports:
       - "80:80"
       - "443:443"
