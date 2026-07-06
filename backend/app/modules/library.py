@@ -247,28 +247,24 @@ PROMPTS: list[dict] = [
 # ---------------------------------------------------------------------------
 # Merge generated extras (optional) + query API
 # ---------------------------------------------------------------------------
-def _merged(baseline: list[dict], generated: list[dict], key: str) -> list[dict]:
-    seen = {b[key] for b in baseline if key in b}
-    out = list(baseline)
-    for g in generated:
-        k = g.get(key)
-        if k and k not in seen:
-            seen.add(k)
-            out.append(g)
-    return out
+def _prefer(primary: list[dict], fallback: list[dict], key: str) -> list[dict]:
+    """Primary entries win; fallback backfills any ids not covered by primary."""
+    seen = {p[key] for p in primary if key in p}
+    return list(primary) + [f for f in fallback if f.get(key) not in seen]
 
 
 def _all() -> dict:
+    """Baseline is the guaranteed floor; the verified generated set (if present)
+    takes precedence and widens the breadth (more faiths, more quotes)."""
     traditions, templates, quotes = BASELINE_TRADITIONS, BASELINE_TEMPLATES, BASELINE_QUOTES
     try:
         from app.modules import library_generated as gen  # type: ignore
 
-        traditions = _merged(traditions, getattr(gen, "TRADITIONS", []), "id")
-        templates = _merged(templates, getattr(gen, "TEMPLATES", []), "id")
-        # quotes de-dupe on a text prefix
-        gq = getattr(gen, "QUOTES", [])
-        seen = {q["text"][:60].lower() for q in quotes}
-        quotes = list(quotes) + [q for q in gq if q.get("text", "")[:60].lower() not in seen]
+        traditions = _prefer(getattr(gen, "TRADITIONS", []) or [], BASELINE_TRADITIONS, "id")
+        templates = _prefer(getattr(gen, "TEMPLATES", []) or [], BASELINE_TEMPLATES, "id")
+        gq = getattr(gen, "QUOTES", []) or []
+        seen = {q["text"][:60].lower() for q in gq}
+        quotes = list(gq) + [q for q in BASELINE_QUOTES if q["text"][:60].lower() not in seen]
     except Exception:  # noqa: BLE001 — generated file is optional
         pass
     return {"traditions": traditions, "templates": templates, "quotes": quotes}
